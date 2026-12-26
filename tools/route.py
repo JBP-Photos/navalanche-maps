@@ -88,6 +88,10 @@ def main():
     kinds = collections.Counter(f["properties"].get("type") for f in features)
     seen = collections.Counter(f["properties"]["kind"] for f in json.loads(z.read("map/features.geojson"))["features"])
     print(f"{key} {v}: {dict(kinds)}; {dict(seen)}")
+    for f in features:
+        p = f["properties"]
+        if p.get("type") == "lift" and p.get("liftType") in ("gondola", "cable_car", "funicular", "railway"):
+            print(f"  {p.get('name')}: {p['liftType']}, oneway {p.get('oneway')}")
     net = network(features)
     places = [(a.split("=")[0], tuple(map(float, a.split("=")[1].split(",")))) for a in sys.argv[2:]]
     bad = 0
