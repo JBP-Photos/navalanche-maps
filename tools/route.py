@@ -3,7 +3,8 @@
 
   route.py <key> name=lon,lat name=lon,lat ...   there and back between each
 
-Lifts go up, runs go down, and you can cross between any two within 40 m.
+Lifts go up (gondolas, cable cars and funiculars down too, as in the app),
+runs go down, and you can cross between any two within 40 m.
 """
 
 import collections
@@ -31,7 +32,7 @@ def network(features):
                 owner.append(n)
                 if j:
                     nxt[i - 1].add(i)
-                    if area or f["properties"].get("oneway") is False:
+                    if area or f["properties"].get("liftType") in ("gondola", "cable_car", "funicular"):
                         nxt[i].add(i - 1)
     k = math.cos(math.radians(sum(p[1] for p in pts) / len(pts)))
     xy = [(x * 111320 * k, y * 110540) for x, y in pts]
@@ -70,7 +71,7 @@ def way(net, features, a, b):
                 if not names or names[-1] != n:
                     names.append(n)
                 i = came[i]
-            return names[::-1]
+            return [n for n in names[::-1] if n != "a run"]
         for j in nxt[i]:
             if j not in came:
                 came[j] = i
@@ -88,10 +89,6 @@ def main():
     kinds = collections.Counter(f["properties"].get("type") for f in features)
     seen = collections.Counter(f["properties"]["kind"] for f in json.loads(z.read("map/features.geojson"))["features"])
     print(f"{key} {v}: {dict(kinds)}; {dict(seen)}")
-    for f in features:
-        p = f["properties"]
-        if p.get("type") == "lift" and p.get("liftType") in ("gondola", "cable_car", "funicular", "railway"):
-            print(f"  {p.get('name')}: {p['liftType']}, oneway {p.get('oneway')}")
     net = network(features)
     places = [(a.split("=")[0], tuple(map(float, a.split("=")[1].split(",")))) for a in sys.argv[2:]]
     bad = 0
