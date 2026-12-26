@@ -1,0 +1,16 @@
+name: Check maps
+
+# Downloads every map in the list from the public address and opens it.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/r2.py check

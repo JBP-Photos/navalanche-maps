@@ -1,0 +1,109 @@
+name: Build maps
+
+# Run by hand only. Builds maps for the places given, uploads them, then adds
+# them to the list the app reads. Maps already live are left alone.
+on:
+  workflow_dispatch:
+    inputs:
+      places:
+        description: Country or region codes, e.g. AD or FR,IT or US-CO
+        default: ""
+      only:
+        description: Just these map keys or OpenSkiMap ids (replaces live ones)
+        default: ""
+      rebuild:
+        description: Also rebuild maps that are already live
+        type: boolean
+        default: false
+      limit:
+        description: At most this many maps, biggest first (0 = all)
+        default: "0"
+
+permissions:
+  contents: read
+
+# One at a time: two runs would each write the list of maps.
+concurrency:
+  group: maps
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          pip install -q ijson osmium shapely numpy pillow
+          python3 -m unittest discover tools/tests
+      - name: Plan
+        id: plan
+        env:
+          PLACES: ${{ inputs.places }}
+          ONLY: ${{ inputs.only }}
+          LIMIT: ${{ inputs.limit }}
+          REBUILD: ${{ inputs.rebuild && '--rebuild' || '' }}
+        run: python3 tools/plan.py --places "$PLACES" --only "$ONLY" --limit "$LIMIT" $REBUILD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan
+          path: plan
+          retention-days: 7
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    name: ${{ matrix.part.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      # GitHub allows 20 at once for the whole account; the rest is for the app.
+      max-parallel: 15
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: plan
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gdal-bin osmium-tool
+          pip install -q ijson osmium shapely numpy pillow boto3 timezonefinder
+      - name: Build and upload
+        timeout-minutes: 160
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python3 tools/build.py ${{ matrix.part.job }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: done-${{ matrix.part.job }}
+          path: done/*.entry.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  list:
+    needs: [plan, build]
+    # Even if some failed: the rest are there and can be used.
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: done-*
+          path: done
+      - run: pip install -q boto3
+      - name: Add to the list
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python3 tools/r2.py list done
