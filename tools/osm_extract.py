@@ -47,9 +47,9 @@ KEYS = ("natural", "landuse", "building", "highway", "waterway", "place", "ameni
         "shop", "aerialway", "office")
 
 
-def _get(url, path, tries=6):
+def _get(url, path, tries=4):
     """Geofabrik is free and turns people away when it's busy: wait, then ask
-    again, for up to about 15 minutes."""
+    again, for a few minutes. If that fails, run the same places again later."""
     tmp = path + ".part"
     for i in range(tries):
         try:
