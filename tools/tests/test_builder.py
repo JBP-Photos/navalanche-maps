@@ -67,7 +67,10 @@ class Extract(unittest.TestCase):
         write(self.b, {1: nodes[1], 5: (6.93, 45.45, {"shop": "sports"})}, {}, {})
 
     def elements(self, box=(6.87, 45.43, 6.95, 45.48), **pbfs):
-        return json.load(open(osm_extract.extract({"x": box}, self.d, pbfs=pbfs)["x"]))["elements"]
+        return json.load(open(self.run_({"x": box}, **pbfs)["x"]))["elements"]
+
+    def run_(self, boxes, **pbfs):
+        return osm_extract.extract(boxes, self.d, {i: (osm_extract.cut(p, boxes), list(boxes)) for i, p in pbfs.items()})
 
     def test_right_things_and_no_doubles_across_a_border(self):
         els = self.elements(a=self.a, b=self.b)
@@ -94,10 +97,30 @@ class Extract(unittest.TestCase):
         self.assertEqual({k: v[1] for k, v in r.items()}, {"france": ["both", "one"], "italy": ["both"]})
 
     def test_overlapping_resorts_dont_cancel_out(self):
-        a = osm_extract.extract({"x": (6.87, 45.43, 6.95, 45.48), "y": (6.88, 45.44, 6.96, 45.49)}, self.d,
-                                pbfs={"a": self.a})
+        a = self.run_({"x": (6.87, 45.43, 6.95, 45.48), "y": (6.88, 45.44, 6.96, 45.49)}, a=self.a)
         for p in a.values():
             self.assertIn(("node", 1), [(e["type"], e["id"]) for e in json.load(open(p))["elements"]])
+
+
+class Get(unittest.TestCase):
+    def test_asks_again_when_turned_away(self):
+        tries, real = [], (osm_extract.urllib.request.urlopen, osm_extract.time.sleep)
+
+        class Reply(io.BytesIO):
+            headers = {"Content-Length": "4"}
+
+        def urlopen(req, timeout):
+            tries.append(1)
+            if len(tries) == 1:
+                raise OSError("Network is unreachable")
+            return Reply(b"12" if len(tries) == 2 else b"1234")
+        osm_extract.urllib.request.urlopen, osm_extract.time.sleep = urlopen, lambda s: None
+        try:
+            p = os.path.join(tempfile.mkdtemp(), "f")
+            osm_extract._get("https://x", p)
+        finally:
+            osm_extract.urllib.request.urlopen, osm_extract.time.sleep = real
+        self.assertEqual((len(tries), open(p).read()), (3, "1234"))
 
 
 class Heights(unittest.TestCase):

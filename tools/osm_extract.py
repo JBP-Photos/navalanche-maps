@@ -2,7 +2,8 @@
 """Buildings, roads, cafés and so on for many resorts at once, from
 Geofabrik's daily OpenStreetMap extracts, never the public Overpass servers.
 
-extract({key: (w, s, e, n)}, work) -> {key: path}
+fetch() gets one country file and keeps the parts near resorts.
+extract({key: (w, s, e, n)}, work, files) -> {key: path}
 
 Each path is JSON in the same shape as Overpass's "out geom", so map_data.py
 turns it into map features the same way whichever it came from. Resorts that
@@ -46,13 +47,26 @@ KEYS = ("natural", "landuse", "building", "highway", "waterway", "place", "ameni
         "shop", "aerialway", "office")
 
 
-def _get(url, path):
+def _get(url, path, tries=6):
+    """Geofabrik is free and turns people away when it's busy: wait, then ask
+    again, for up to about 15 minutes."""
     tmp = path + ".part"
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=1800) as r, open(tmp, "wb") as f:
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-    os.replace(tmp, path)
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as f:
+                size = int(r.headers.get("Content-Length") or 0)
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+            if size and os.path.getsize(tmp) != size:
+                raise OSError(f"{os.path.getsize(tmp)} of {size} bytes")
+            os.replace(tmp, path)
+            return
+        except OSError as e:
+            if i == tries - 1:
+                raise
+            print(f"  {url}: {e}; trying again", flush=True)
+            time.sleep(30 * 2 ** i)
 
 
 def _in_ring(x, y, ring):
@@ -178,22 +192,33 @@ def _read(pbf, boxes, sink):
             sink(k, {"type": "relation", "id": rid, "members": m, "tags": t})
 
 
-def extract(boxes, work, pbfs=None):
-    """[pbfs]: files already here ({id: path}), else fetched as needed."""
+def file_name(rid):
+    return rid.replace("/", "_")
+
+
+def fetch(rid, url, boxes, out):
+    """One country file, downloaded once for the whole run and cut down."""
+    os.makedirs(out, exist_ok=True)
+    pbf = os.path.join(out, file_name(rid) + ".osm.pbf")
+    t0 = time.time()
+    _get(url, pbf)
+    t1 = time.time()
+    small = cut(pbf, boxes)
+    print(f"{rid}: {os.path.getsize(pbf) / 1e6:.0f} MB fetched in {t1 - t0:.0f} s, cut to "
+          f"{os.path.getsize(small) / 1e6:.0f} MB in {time.time() - t1:.0f} s, {len(boxes)} resorts", flush=True)
+    os.replace(small, pbf)
+
+
+def extract(boxes, work, files):
+    """files: {id: (cut-down file, the boxes it has a part of)}."""
     os.makedirs(work, exist_ok=True)
-    if pbfs is None:
-        ip = os.path.join(work, "geofabrik.json")
-        _get(INDEX, ip)
-        regions = regions_for(boxes, json.load(open(ip)))
-    else:
-        regions = {r: (None, list(boxes)) for r in pbfs}
-    missed = set(boxes) - {k for _, ks in regions.values() for k in ks}
+    missed = set(boxes) - {k for _, ks in files.values() for k in ks}
     if missed:
         raise SystemExit(f"No country map covers: {', '.join(sorted(missed))}")
     paths = {k: os.path.join(work, f"{k}.osm.json") for k in boxes}
-    files = {k: open(p, "w") for k, p in paths.items()}
+    out = {k: open(p, "w") for k, p in paths.items()}
     seen = {k: set() for k in boxes}
-    for f in files.values():
+    for f in out.values():
         f.write('{"elements":[')
 
     def sink(k, el):
@@ -201,31 +226,15 @@ def extract(boxes, work, pbfs=None):
         i = (el["type"], el["id"])
         if i in seen[k]:
             return
-        f = files[k]
-        f.write(("," if seen[k] else "") + json.dumps(el, separators=(",", ":"), ensure_ascii=False))
+        out[k].write(("," if seen[k] else "") + json.dumps(el, separators=(",", ":"), ensure_ascii=False))
         seen[k].add(i)
 
-    for rid, (url, ks) in regions.items():
+    for rid, (pbf, ks) in files.items():
         t0 = time.time()
-        if pbfs:
-            pbf = pbfs[rid]
-        else:
-            pbf = os.path.join(work, rid.replace("/", "_") + ".osm.pbf")
-            if not os.path.exists(pbf):
-                _get(url, pbf)
-        mb = os.path.getsize(pbf) / 1e6
-        got = time.time() - t0
-        mine = {k: boxes[k] for k in ks}
-        small = cut(pbf, mine)
-        if not pbfs:
-            os.remove(pbf)  # the runner's disk is small
-        _read(small, mine, sink)
-        os.remove(small)
-        print(f"{rid}: {mb:.0f} MB, fetched in {got:.0f} s, read in {time.time() - t0 - got:.0f} s, "
-              f"{len(ks)} resorts", flush=True)
-    for k, f in files.items():
+        _read(pbf, {k: boxes[k] for k in ks}, sink)
+        print(f"{rid}: read in {time.time() - t0:.0f} s, {len(ks)} resorts", flush=True)
+    for k, f in out.items():
         f.write("]}")
         f.close()
         print(f"  {k}: {len(seen[k])} things", flush=True)
     return paths
-

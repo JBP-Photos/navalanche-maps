@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds one machine's share of the maps and uploads each as it's done.
 
-  build.py <job> [--plan plan] [--out done] [--no-upload]
+  build.py <job> --files     which cut-down country files it needs
+  build.py <job> [--plan plan] [--cuts cuts] [--out done] [--no-upload]
 
 done/<key>.entry.json is what goes in the list for each map uploaded.
 """
@@ -58,19 +59,26 @@ def main():
     ap.add_argument("--plan", default="plan")
     ap.add_argument("--out", default="done")
     ap.add_argument("--work", default="/tmp/maps")
+    ap.add_argument("--cuts", default="cuts")
     ap.add_argument("--no-upload", action="store_true")
+    ap.add_argument("--files", action="store_true")
     a = ap.parse_args()
-    os.makedirs(a.work, exist_ok=True)
-    os.makedirs(a.out, exist_ok=True)
     p = json.load(open(os.path.join(a.plan, "jobs.json")))
     mine = {k: p["maps"][k] for k in p["jobs"][a.job]["maps"]}
+    files = {rid: (os.path.join(a.cuts, osm_extract.file_name(rid) + ".osm.pbf"), [k for k in keys if k in mine])
+             for rid, (_, keys) in p["files"].items() if any(k in mine for k in keys)}
+    if a.files:
+        print("\n".join(osm_extract.file_name(r) for r in files))
+        return
+    os.makedirs(a.work, exist_ok=True)
+    os.makedirs(a.out, exist_ok=True)
     s3 = None if a.no_upload else r2.client()
     if s3:
         r2.live()  # stops here, not an hour in, if there's a problem
         s3.head_object(Bucket=r2.BUCKET, Key="packs/index.json")
 
     t0 = time.time()
-    osm = osm_extract.extract({k: tuple(m["osmBox"]) for k, m in mine.items()}, os.path.join(a.work, "osm"))
+    osm = osm_extract.extract({k: tuple(m["osmBox"]) for k, m in mine.items()}, os.path.join(a.work, "osm"), files)
     print(f"Country files done in {time.time() - t0:.0f} s", flush=True)
 
     from timezonefinder import TimezoneFinder  # noqa: PLC0415

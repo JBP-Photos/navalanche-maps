@@ -257,17 +257,22 @@ def main():
         "id": i, "name": areas[i]["name"], "region": place(areas[i]["props"])[1] or None,
         "convention": areas[i]["conv"] or "europe", "countries": sorted(countries[i]),
         "bounds": [round(q, 5) for q in areas[i]["box"]], "osmBox": bounds_of(path[i], MARGIN_KM)} for i in todo}
-    index = json.loads(r2.get(osm_extract.INDEX)) if maps else {"features": []}
-    jobs = share(maps, osm_extract.regions_for({k: m["osmBox"] for k, m in maps.items()}, index))
-    if len(jobs) > 256:
-        raise SystemExit(f"{len(jobs)} jobs; GitHub allows 256. Do fewer places at once.")
+    index = {"features": []}
+    if maps:
+        osm_extract._get(osm_extract.INDEX, os.path.join(a.work, "geofabrik.json"))
+        index = json.load(open(os.path.join(a.work, "geofabrik.json")))
+    files = osm_extract.regions_for({k: m["osmBox"] for k, m in maps.items()}, index)
+    jobs = share(maps, files)
+    if max(len(jobs), len(files)) > 256:
+        raise SystemExit(f"{len(jobs)} jobs, {len(files)} files; GitHub allows 256. Do fewer places at once.")
     with open(os.path.join(a.out, "jobs.json"), "w") as f:
-        json.dump({"jobs": jobs, "maps": maps}, f)
+        json.dump({"jobs": jobs, "maps": maps, "files": files}, f)
     for j in jobs:
         print(f"  {j['job']}: {j['name']}: {len(j['maps'])} maps", flush=True)
     if out := os.environ.get("GITHUB_OUTPUT"):
         with open(out, "a") as f:
             f.write("matrix=" + json.dumps([{"job": j["job"], "name": j["name"]} for j in jobs]) + "\n")
+            f.write("files=" + json.dumps([{"id": i, "file": osm_extract.file_name(i)} for i in sorted(files)]) + "\n")
 
 
 if __name__ == "__main__":
