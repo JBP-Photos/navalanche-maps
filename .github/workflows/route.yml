@@ -1,0 +1,28 @@
+name: Check a route
+
+# Whether you can get between places on one map by its lifts and runs.
+on:
+  workflow_dispatch:
+    inputs:
+      key:
+        description: Map key
+        required: true
+      places:
+        description: "name=lon,lat name=lon,lat ... (no spaces in names)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          KEY: ${{ inputs.key }}
+          PLACES: ${{ inputs.places }}
+        run: |
+          set -f
+          python3 tools/route.py "$KEY" $PLACES
