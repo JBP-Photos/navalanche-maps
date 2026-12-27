@@ -1,0 +1,35 @@
+name: Slim published maps
+
+# Takes what's far from any lift or run out of maps already published.
+on:
+  workflow_dispatch:
+    inputs:
+      keys:
+        description: Map keys, spaces between
+        required: true
+      dry_run:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maps
+
+jobs:
+  thin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q boto3
+      - env:
+          KEYS: ${{ inputs.keys }}
+          DRY: ${{ inputs.dry_run }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -f
+          if [ "$DRY" = true ]; then python3 tools/thin.py --dry-run $KEYS; else
+          python3 tools/thin.py done $KEYS && python3 tools/r2.py list done; fi

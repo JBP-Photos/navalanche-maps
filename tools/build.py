@@ -20,6 +20,7 @@ import zipfile
 
 import osm_extract
 import r2
+import thin
 from plan import MARGIN_KM
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,6 +51,10 @@ def build(key, m, net, osm, work, version, zone):
                 full = os.path.join(root, fn)
                 zf.write(full, os.path.relpath(full, d))
     shutil.rmtree(d)
+    with open(z, "rb") as f:
+        small = thin.thin(f.read())
+    with open(z, "wb") as f:
+        f.write(small)
     return z
 
 

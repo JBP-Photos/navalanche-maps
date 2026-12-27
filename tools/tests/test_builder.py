@@ -2,10 +2,12 @@
 
 import io
 import json
+import math
 import os
 import sys
 import tempfile
 import unittest
+import zipfile
 
 import osmium
 
@@ -14,6 +16,7 @@ import map_data  # noqa: E402
 import osm_extract  # noqa: E402
 import plan  # noqa: E402
 import r2  # noqa: E402
+import thin  # noqa: E402
 
 
 class _O:
@@ -160,6 +163,46 @@ class Plan(unittest.TestCase):
         self.assertTrue(all(len(j["maps"]) <= 30 for j in jobs))
         with self.assertRaises(SystemExit):
             plan.share(["x"], {})
+
+
+class Thin(unittest.TestCase):
+    def test_far_detail_goes_and_the_rest_is_untouched(self):
+        def tile(z, lon, lat):
+            n = 2 ** z
+            y = (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
+            return f"dem/{z}/{int((lon + 180) / 360 * n)}/{int(y)}.png"
+        near, far = (11.80, 46.50), (11.95, 46.50)
+        tiles = {tile(z, *p): f"{z}{p}".encode() for z in (12, 14) for p in (near, far)}
+        tiles["fonts/a/0-255.pbf"] = b"font"
+        index, body = {}, b""
+        for k, v in tiles.items():
+            index[k] = [len(body), len(v)]
+            body += v
+        at = lambda kind, p: {"type": "Feature", "properties": {"kind": kind},  # noqa: E731
+                              "geometry": {"type": "Point", "coordinates": list(p)}}
+        # A lift with only its two ends: the middle still counts as near it.
+        lift = {"type": "Feature", "properties": {"type": "lift", "id": "l", "stations": [1], "skiAreas": ["x" * 99]},
+                "geometry": {"type": "LineString", "coordinates": [[11.76, 46.5, 1], [11.84, 46.5, 2]]}}
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for k, v in {"pack.json": {"key": "k", "version": "1"}, "k.geojson": {"features": [lift]},
+                         "map/features.geojson": {"features": [at("building", near), at("building", far),
+                                                               at("place", far)]},
+                         "map/contours.geojson": {"features": []}, "map/map.pack.json": index}.items():
+                z.writestr(k, json.dumps(v))
+            z.writestr("map/map.pack", body)
+        data = thin.thin(buf.getvalue(), "2")
+        r2.check_zip("k", data)
+        z = zipfile.ZipFile(io.BytesIO(data))
+        got, pack = json.loads(z.read("map/map.pack.json")), z.read("map/map.pack")
+        self.assertEqual(set(tiles) - set(got), {tile(14, *far)})
+        for k, (o, n) in got.items():
+            self.assertEqual(pack[o:o + n], tiles[k])
+        self.assertEqual([f["properties"]["kind"] for f in json.loads(z.read("map/features.geojson"))["features"]],
+                         ["building", "place"])
+        self.assertEqual(json.loads(z.read("k.geojson"))["features"][0]["properties"],
+                         {"type": "lift", "id": "l", "stations": [1]})
+        self.assertEqual(json.loads(z.read("pack.json"))["version"], "2")
 
 
 class FakeS3:
