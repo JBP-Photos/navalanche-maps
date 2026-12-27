@@ -257,6 +257,16 @@ def features_from(elements):
     return feats
 
 
+def clip_to(bbox, raw, path):
+    # Mended first: clipping drops an outline that crosses itself without
+    # saying so, and gives up on the whole map if it's the last one.
+    mended = raw + ".mended.geojson"
+    subprocess.check_call(["ogr2ogr", "-q", "-f", "GeoJSON", "-makevalid", mended, raw])
+    subprocess.check_call(["ogr2ogr", "-q", "-f", "GeoJSON", "-clipsrc", *map(str, bbox),
+                           "-lco", "COORDINATE_PRECISION=6", path, mended])
+    os.remove(mended)
+
+
 def features(bbox, out, elements):
     feats = features_from(json.load(open(elements))["elements"])
     path = os.path.join(out, "features.geojson")
@@ -266,8 +276,7 @@ def features(bbox, out, elements):
     # Clip to the terrain area: anything outside would float at sea level.
     if os.path.exists(path):
         os.remove(path)
-    subprocess.check_call(["ogr2ogr", "-q", "-f", "GeoJSON", "-clipsrc", *map(str, bbox),
-                           "-lco", "COORDINATE_PRECISION=6", path, raw])
+    clip_to(bbox, raw, path)
     os.remove(raw)
     feats = json.load(open(path))["features"]
     counts = {}

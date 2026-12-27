@@ -4,6 +4,7 @@ import io
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -163,6 +164,22 @@ class Plan(unittest.TestCase):
         self.assertTrue(all(len(j["maps"]) <= 30 for j in jobs))
         with self.assertRaises(SystemExit):
             plan.share(["x"], {})
+
+
+@unittest.skipUnless(shutil.which("ogr2ogr"), "needs GDAL")
+class Clip(unittest.TestCase):
+    def test_an_outline_that_crosses_itself_doesnt_stop_the_map(self):
+        d = tempfile.mkdtemp()
+        poly = lambda kind, *rings: {"type": "Feature", "properties": {"kind": kind},  # noqa: E731
+                                     "geometry": {"type": "Polygon", "coordinates": list(rings)}}
+        bow = poly("forest", [[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]], [[0.5, 0.2], [3, 1], [0.4, 1.7], [0.5, 0.2]])
+        raw, out = os.path.join(d, "raw.geojson"), os.path.join(d, "out.geojson")
+        with open(raw, "w") as f:
+            json.dump({"type": "FeatureCollection", "features": [bow, poly("water", [[0, 0], [2, 0], [2, 2], [0, 0]])]}, f)
+        map_data.clip_to((0.3, 0.3, 1.5, 1.5), raw, out)
+        got = json.load(open(out))["features"]
+        self.assertEqual([f["properties"]["kind"] for f in got], ["forest", "water"])
+        self.assertTrue(all(0.29 < x < 1.51 for f in got for x, *_ in thin.pts(f["geometry"]["coordinates"])))
 
 
 class Thin(unittest.TestCase):
