@@ -19,7 +19,21 @@ def main():
     for i in z.infolist():
         print(f"{i.filename}: {i.compress_size / 1e6:.1f} MB ({i.file_size / 1e6:.1f} unpacked)")
 
+    import collections  # noqa: PLC0415
+    net = json.loads(z.read(f"{key}.geojson"))["features"]
+    size = lambda x: len(json.dumps(x, separators=(",", ":")))  # noqa: E731
+    props = collections.Counter()
+    for f in net:
+        props["geometry"] += size(f["geometry"])
+        for k, x in f["properties"].items():
+            props[k] += size(x)
+    print("runs and lifts:", len(net), ", ".join(f"{k} {n / 1e6:.1f} MB" for k, n in props.most_common(6)))
+    for f in sorted(net, key=size, reverse=True)[:3]:
+        print(f"  biggest MB: {f['properties'].get('type')} {f['properties'].get('name')} {size(f) / 1e6:.2f}")
+
     def pts(c):
+        if not c:
+            return
         if isinstance(c[0], (int, float)):
             yield c
         else:
@@ -58,7 +72,7 @@ def main():
         print(f"{k}: {b[0] / 1e6:.1f} MB, {b[1]} tiles; far away {b[2] / 1e6:.1f} MB, {b[3]} tiles")
     for name in ("features", "contours"):
         feats = json.loads(z.read(f"map/{name}.geojson"))["features"]
-        far = [f for f in feats if not any(ok(p) for p in pts(f["geometry"]["coordinates"]))]
+        far = [f for f in feats if not any(ok(p) for p in pts(f["geometry"].get("coordinates") or []))]
         size = lambda fs: len(zlib.compress(json.dumps(fs, separators=(",", ":")).encode())) / 1e6  # noqa: E731
         print(f"{name}: {len(feats)}, {size(feats):.1f} MB; far away {len(far)}, {size(far):.1f} MB")
 
