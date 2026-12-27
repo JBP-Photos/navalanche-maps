@@ -1,0 +1,24 @@
+name: Map size
+
+# What one map's size is made of, and how much is far from any lift or run.
+on:
+  workflow_dispatch:
+    inputs:
+      key:
+        required: true
+      km:
+        default: "2"
+
+permissions:
+  contents: read
+
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          KEY: ${{ inputs.key }}
+          KM: ${{ inputs.km }}
+        run: python3 tools/size.py "$KEY" "$KM"
