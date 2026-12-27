@@ -119,8 +119,8 @@ jobs:
           for f in $(python3 tools/build.py ${{ matrix.part.job }} --files); do
             for try in 1 2 3; do
               gh run download ${{ github.run_id }} -R ${{ github.repository }} -n "cut-$f" -D cuts && break
-              [ $try = 3 ] && exit 1
-              sleep 15
+              [ $try = 3 ] && echo "No $f this time"
+              sleep 5
             done
           done
       - name: Build and upload

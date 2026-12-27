@@ -70,6 +70,14 @@ def main():
     if a.files:
         print("\n".join(osm_extract.file_name(r) for r in files))
         return
+    # A file that couldn't be had: only the maps that need it wait for next time.
+    short = {rid for rid, (path, _) in files.items() if not os.path.exists(path)}
+    waiting = sorted({k for rid in short for k in files[rid][1]})
+    if short:
+        print(f"!! No {', '.join(sorted(short))}, so not built: {', '.join(waiting)}", flush=True)
+    mine = {k: m for k, m in mine.items() if k not in waiting}
+    files = {rid: (path, [k for k in ks if k in mine]) for rid, (path, ks) in files.items() if rid not in short}
+    files = {rid: v for rid, v in files.items() if v[1]}
     os.makedirs(a.work, exist_ok=True)
     os.makedirs(a.out, exist_ok=True)
     s3 = None if a.no_upload else r2.client()
@@ -103,14 +111,14 @@ def main():
         os.remove(osm[key])
         print(f"{key}: {size / 1e6:.1f} MB in {time.time() - t:.0f} s", flush=True)
 
-    failed = []
+    failed = list(waiting)
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as ex:
         jobs = {ex.submit(one, k): k for k in mine}
         for f in concurrent.futures.as_completed(jobs):
             if f.exception():
                 failed.append(jobs[f])
                 print(f"!! {jobs[f]}: {f.exception()}", flush=True)
-    print(f"{len(mine) - len(failed)} of {len(mine)} maps in {(time.time() - t0) / 60:.0f} min", flush=True)
+    print(f"{len(mine) + len(waiting) - len(failed)} of {len(mine) + len(waiting)} maps in {(time.time() - t0) / 60:.0f} min", flush=True)
     if failed:
         raise SystemExit("Not built: " + ", ".join(failed))
 
